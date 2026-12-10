@@ -75,7 +75,7 @@ def _run_piped(session: ReplSession) -> None:
             print(f"  Error: {result.message}")
         elif result.is_result and result.value is not None:
             df = result.value
-            print(f"  ({len(df)} rows x {len(df.columns)} cols)")
+            print(f"  ({len(df)} rows × {len(df.columns)} cols)")
             print(truncate_table(df))
 
 

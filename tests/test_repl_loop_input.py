@@ -56,3 +56,9 @@ def test_piped_stdin_runs_a_multiline_model(monkeypatch, capsys):
 def test_piped_stdin_reports_errors(monkeypatch, capsys):
     out = _pipe(monkeypatch, capsys, "nope.field\n")
     assert "Error" in out
+
+
+def test_piped_row_count_matches_the_interactive_format(monkeypatch, capsys):
+    # the interactive path prints "N rows × M cols"; piped output must not drift to "x"
+    out = _pipe(monkeypatch, capsys, "income.revenue\n")
+    assert "48 rows × 3 cols" in out

@@ -9,6 +9,15 @@ from trail.config import load_config
 from trail.repl import ReplSession
 
 
+def values(df):
+    """The result column of a REPL frame, read positionally.
+
+    The session names a bare expression's column after the expression (`income.revenue`),
+    so these tests read the column after the `entity`/`time` index rather than a literal.
+    """
+    return df[df.columns[-1]].to_list()
+
+
 class TestReplSession:
     """TDD cycle 1: core session + expression evaluation + assignment."""
 
@@ -23,7 +32,7 @@ class TestReplSession:
         assert result.is_result
         df = result.value
         assert len(df.columns) == 3
-        val = df["__repl_result"].to_list()[0]
+        val = values(df)[0]
         assert val == pytest.approx(2.0)
 
     def test_process_assignment(self, session):
@@ -39,8 +48,8 @@ class TestReplSession:
         result = session.process_input("income.revenue")
         assert result.is_result
         df = result.value
-        assert len(df.columns) == 3  # entity, time, __repl_result
-        val = df["__repl_result"].to_list()[0]
+        assert len(df.columns) == 3  # entity, time, the expression
+        val = values(df)[0]
         assert val == pytest.approx(100.0)  # AAA 2017 revenue
 
     def test_process_assignment_with_fields(self, session):
@@ -65,7 +74,7 @@ class TestReplSession:
         result = session.process_input("margin * 100")
         assert result.is_result
         df = result.value
-        val = df["__repl_result"].to_list()[0]
+        val = values(df)[0]
         # margin for AAA 2017 = 100 / 200 = 0.5, * 100 = 50
         assert val == pytest.approx(50.0)
 
@@ -116,8 +125,8 @@ class TestReplSessionFunctions:
         result = session.process_input("yoy(income.revenue)")
         assert result.is_result, result.message
         df = result.value
-        first = df["__repl_result"].to_list()[0]
-        second = df["__repl_result"].to_list()[1]
+        first = values(df)[0]
+        second = values(df)[1]
         assert first is None  # window edge: no prior period for AAA 2017
         # AAA: 2017=100.0, 2018=110.0 → yoy = 0.1
         assert second == pytest.approx(0.1)
@@ -127,7 +136,7 @@ class TestReplSessionFunctions:
         assert session.process_input("def dbl(x) = x * 2").is_result
         result = session.process_input("dbl(income.revenue)")
         assert result.is_result, result.message
-        val = result.value["__repl_result"].to_list()[0]
+        val = values(result.value)[0]
         assert val == pytest.approx(200.0)  # 2 * 100.0 (AAA 2017)
 
     def test_def_stdlib_collision(self, session):
@@ -240,7 +249,7 @@ class TestReplSessionConfig:
         df = result.value
         assert len(df) == 12  # 6 entities x 2 periods (2017-2018), not 48
         row = df.filter(df["entity"] == "AAA").sort("time").row(0, named=True)
-        assert row["__repl_result"] == pytest.approx(100.0)
+        assert row[df.columns[-1]] == pytest.approx(100.0)
 
     def test_config_catalog_reflects_config(self, cfg_path):
         """?sources lists the ACTIVE config's sources (fx), not the default (fixture)."""
@@ -302,7 +311,7 @@ class TestReplSessionImports:
         # the imported def expands in a later line
         r = session.process_input("dbl(income.revenue)")
         assert r.is_result, r.message
-        assert r.value["__repl_result"].to_list()[0] == pytest.approx(200.0)
+        assert values(r.value)[0] == pytest.approx(200.0)
         # the imported universe binds a model
         m = session.process_input("model mm on small { export r = income.revenue }")
         assert m.is_result, m.message
@@ -325,7 +334,7 @@ class TestReplSessionImports:
         # the earlier session def is untouched
         r = session.process_input("dbl(income.revenue)")
         assert r.is_result, r.message
-        assert r.value["__repl_result"].to_list()[0] == pytest.approx(101.0)
+        assert values(r.value)[0] == pytest.approx(101.0)
 
     def test_import_dedup(self, defs_file):
         """Importing the same file twice is a no-op (dedup, as in prepare)."""

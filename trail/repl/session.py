@@ -60,6 +60,29 @@ class _ReplError(Exception):
     as a Result.err - never a raw traceback."""
 
 
+#: longest expression echoed as a result column name; past this the header, not the data,
+#: would set the column width
+_LABEL_MAX = 40
+
+#: panel index columns a result label must not collide with (renaming onto one duplicates it)
+_INDEX = ["entity", "time"]
+
+
+def result_label(text: str) -> str:
+    """Name the result column of a bare expression after the expression itself.
+
+    An assignment already names its column after its target (`margin = ...` gives a
+    `margin` column). A bare expression has no target, so it carried the internal
+    placeholder `__repl_result` into every table. Echoing the input instead says what
+    the column holds. A label that would collide with an index column is suffixed,
+    since renaming onto `entity` or `time` would duplicate it.
+    """
+    label = " ".join(text.split())
+    if len(label) > _LABEL_MAX:
+        label = label[:_LABEL_MAX - 1] + "…"
+    return f"{label} (value)" if label in _INDEX else label
+
+
 @dataclass(frozen=True)
 class Result:
     """An REPL result — either a computed value or an error."""
@@ -145,7 +168,7 @@ class ReplSession:
             return decl_result
 
         # ── 4. Bare expression ─────────────────────────────────────────
-        return self._try_expression(parsed)
+        return self._try_expression(parsed, text)
 
     # ---------------------------------------------------------------- helpers
     def _ensure_panel(self) -> pl.DataFrame:
@@ -461,8 +484,9 @@ class ReplSession:
         except Exception as e:
             return Result.err(str(e))
 
-    def _try_expression(self, expr: object) -> Result:
-        """Evaluate a bare expression AST node."""
+    def _try_expression(self, expr: object, text: str = "") -> Result:
+        """Evaluate a bare expression AST node. `text` is the line as typed, used to
+        name the result column (see :func:`result_label`)."""
         if not isinstance(expr, ast.Expr):
             return Result.err(f"Expected expression, got {type(expr).__name__}")
 
@@ -482,8 +506,8 @@ class ReplSession:
             lf = lf.with_columns(
                 _compile_expr(expanded, set(self.definitions.keys())).alias(col_name)
             )
-            result = lf.select(["entity", "time", col_name]).collect()
-            return Result.ok(result)
+            result = lf.select(_INDEX + [col_name]).collect()
+            return Result.ok(result.rename({col_name: result_label(text or col_name)}))
         except Exception as e:
             return Result.err(str(e))
 

@@ -92,3 +92,16 @@ def test_validate_config_passes_a_served_field(tmp_path, unserved_plugin):
 
     r = CliRunner().invoke(main, ["validate", str(model), "--config", str(cfg)])
     assert r.exit_code == 0, r.output
+
+
+# ── a bad config is a REPL error, not a traceback ────────────────────────────────
+def test_config_failure_is_reported_not_raised(monkeypatch):
+    from trail.config import ConfigError
+
+    def boom(*a, **k):
+        raise ConfigError("E-TEST-BOOM the source could not load")
+
+    monkeypatch.setattr("trail.repl.session.load_panel_for", boom)
+    result = ReplSession(config=DEFAULT_CONFIG).process_input("income.revenue")
+    assert result.is_error
+    assert "E-TEST-BOOM" in result.message

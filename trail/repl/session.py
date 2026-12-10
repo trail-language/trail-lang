@@ -31,7 +31,7 @@ from trail import ast, macro
 from trail.align import AlignmentWarning
 from trail.catalog import catalog as _catalog, describe as _describe
 from trail.compiler import compile_expr as _compile_expr, compile_model, compile_signal
-from trail.config import Config, DEFAULT_CONFIG
+from trail.config import Config, ConfigError, DEFAULT_CONFIG
 from trail.library import stdlib_source
 from trail.macro import TrailFunctionError, collect_functions
 from trail.parser import parse_program, parse_repl_line
@@ -98,7 +98,19 @@ class ReplSession:
 
     # ------------------------------------------------------------------ session
     def process_input(self, text: str) -> Result:
-        """Process a single line of REPL input.
+        """Process one REPL statement, reporting a bad config as an error rather than a crash.
+
+        Loading the panel can fail for reasons the config owns (an unknown ticker, a missing
+        credential). Those used to escape as a traceback and end the session; the REPL keeps
+        running and shows the diagnostic instead.
+        """
+        try:
+            return self._dispatch(text)
+        except ConfigError as e:
+            return Result.err(str(e))
+
+    def _dispatch(self, text: str) -> Result:
+        """Route a single line of REPL input.
 
         Dispatch order:
         1. Assignment  (``name = expr``)         – compile + run.

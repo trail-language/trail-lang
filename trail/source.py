@@ -147,7 +147,7 @@ class FieldInfo:
 
     field: str
     available: bool
-    strategy: str  # direct | derived | raw | unavailable
+    strategy: str  # direct | derived | raw | meta | unavailable | unknown
     note: str = ""
     #: name of the source date column this field aligns on (a ``__date:<name>`` coordinate,
     #: given here WITHOUT the prefix, e.g. ``"filing_date"``). ``None`` = naive (period-end).

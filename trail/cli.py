@@ -186,11 +186,13 @@ def run_cmd(path: str, model_name: str, config_path: str | None, no_stdlib: bool
     program = _load_and_validate(path, with_stdlib=not no_stdlib)
     models = {d.name: d for d in program.decls if isinstance(d, ast.ModelDecl)}
     if model_name not in models:
-        strategies = {d.name for d in program.decls
-                      if isinstance(d, ast.OpaqueDecl) and d.kind == "strategy"}
-        if model_name in strategies:
-            click.echo(f"ERROR E-PHASE-DEFERRED '{model_name}' is a strategy; "
-                       "strategy/backtest execution lands in a later phase - run a model")
+        # every deferred kind, not just strategy: a backtest/learn name used to fall through
+        # to "no model named X", which reads as a typo rather than an unimplemented phase
+        deferred = {d.name: d.kind for d in program.decls if isinstance(d, ast.OpaqueDecl)}
+        if model_name in deferred:
+            kind = deferred[model_name]
+            click.echo(f"ERROR E-PHASE-DEFERRED '{model_name}' is a {kind}; "
+                       f"{kind} execution lands in a later phase - run a model")
         else:
             click.echo(f"ERROR no model named '{model_name}'")
         sys.exit(1)

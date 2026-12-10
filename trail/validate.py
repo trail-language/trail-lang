@@ -5,10 +5,10 @@ from dataclasses import dataclass
 
 from trail import ast
 from trail.deps import extract as _extract
-from trail.ops import _AGG, FREQ_DUR, OPS
+from trail.compiler import agg_spec
+from trail.ops import AGG_NAMES as _AGG_NAMES, FREQ_DUR, OPS
 from trail.schema import is_field, kind_of
 
-_AGG_NAMES = frozenset(_AGG)
 _FREQ_NAMES = frozenset(FREQ_DUR)
 _TO_FUNCS = frozenset({"to_annual", "to_quarterly", "to_monthly", "to_daily"})
 
@@ -43,10 +43,23 @@ def _contains_ws(e) -> bool:
 
 
 def _check_agg(agg: ast.Expr, out: list[Issue]) -> None:
-    """A literal aggregation name must be one the engine knows (catches typos and non-strings)."""
-    if isinstance(agg, ast.Literal) and agg.value not in _AGG_NAMES:
+    """An aggregation name must be one the engine knows (catches typos and non-strings).
+
+    Normalizes through the compiler's `agg_spec`, so every documented form is checked - a bare
+    `mean`, a `quantile(q)` call, or a quoted string. Checking only quoted literals let a typo'd
+    bare name through to be silently replaced by the kind default.
+    """
+    spec = agg_spec(agg)
+    if spec is None:
+        if isinstance(agg, ast.Literal):  # a number/bool is never an aggregation name
+            out.append(Issue("error", "E-AGG-UNKNOWN",
+                             f"unknown aggregation {agg.value!r}; expected one of "
+                             f"{sorted(_AGG_NAMES)}"))
+        return
+    name = spec.partition("(")[0]
+    if name not in _AGG_NAMES:
         out.append(Issue("error", "E-AGG-UNKNOWN",
-                         f"unknown aggregation {agg.value!r}; expected one of {sorted(_AGG_NAMES)}"))
+                         f"unknown aggregation {name!r}; expected one of {sorted(_AGG_NAMES)}"))
 
 
 def _check_freq_agg(e: ast.Call, out: list[Issue]) -> None:
@@ -214,6 +227,15 @@ def validate(program: ast.Program) -> list[Issue]:
         # backtest/learn REFERENCE a name (none binds), so `strategy s {...}` followed by
         # `backtest s ...` is not a rebind (spec App. C). An ImportDecl has no name and is
         # resolved away in the pipeline before validation, so it skips via the getattr guard.
+        if isinstance(decl, ast.OpaqueDecl):
+            # the body is parsed and discarded (post-1.0, §1.2). Say so: `validate` is what
+            # callers - the CLI, the MCP `validate` tool, agents told to check before trusting
+            # an expression - rely on, and silence here reports a runnable program.
+            out.append(Issue("warning", "W-PHASE-DEFERRED",
+                             f"{decl.kind} '{decl.name}' parses but does not execute; "
+                             f"{decl.kind} execution lands in a later phase"))
+        # backtest/learn REFERENCE a name (none binds), so `strategy s {...}` followed by
+        # `backtest s ...` is not a rebind (spec App. C).
         if isinstance(decl, ast.OpaqueDecl) and decl.kind in ("backtest", "learn"):
             continue
         name = getattr(decl, "name", None)

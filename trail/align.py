@@ -130,7 +130,8 @@ def _fill_null_coords(lp: LoadedPanel) -> LoadedPanel:
                 f"W-PIT-PARTIAL {n} row(s) carry no '{c}' coordinate; placing those at period-end "
                 "(naive)", AlignmentWarning, stacklevel=3)
             fills.append(pl.coalesce([pl.col(c), pl.col(TIME_COL)]).alias(c))
-    return LoadedPanel(lp.panel.with_columns(fills), lp.freq, lp.dim, lp.coord_map) if fills else lp
+    return (LoadedPanel(lp.panel.with_columns(fills), lp.freq, lp.dim, lp.coord_map, lp.bridge)
+            if fills else lp)
 
 
 def _reduce_shift(body: pl.DataFrame, target_freq: str, coord: str, keys: list[str]) -> pl.DataFrame:

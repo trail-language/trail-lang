@@ -5,7 +5,7 @@ import polars as pl
 import pytest
 
 import trail.schema as schema
-from trail.align import AlignmentWarning, align_and_merge, finest
+from trail.align import AlignmentWarning, LoadedPanel, align_and_merge, finest
 from trail.config import ConfigError
 from trail.schema import FieldSpec
 from trail.source import BROADCAST_ENTITY
@@ -257,3 +257,16 @@ def test_country_dim_without_declared_bridge_raises(gmd_plugin):
     # remapped onto entities - the engine no longer assumes any dimension's bridge field
     with pytest.raises(ConfigError, match="E-DIM-NOBRIDGE"):
         align_and_merge([(_STOCKS, "annual", "entity"), (_GDP, "annual", "country")], "annual")
+
+
+def test_foreign_dim_keeps_bridge_when_a_pit_coordinate_has_nulls(gmd_plugin):
+    # a foreign-dimension source may ALSO carry a PIT coordinate; a null in that coordinate
+    # sends the panel through _fill_null_coords, which must not lose Capabilities.bridge_field.
+    gdp_pit = _GDP.with_columns(
+        pl.Series("__date:pub", [dt.datetime(2023, 3, 31), None]).cast(pl.Datetime("us")))
+    panels = [
+        LoadedPanel(_STOCKS, "annual", "entity", {}, ""),
+        LoadedPanel(gdp_pit, "annual", "country", {"gmd.gdp": "__date:pub"}, "meta.country"),
+    ]
+    out = align_and_merge(panels, "annual")   # must not raise E-DIM-NOBRIDGE
+    assert "gmd.gdp" in out.columns

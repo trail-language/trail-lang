@@ -48,11 +48,27 @@ _TO_FREQ = {"to_annual": "annual", "to_quarterly": "quarterly",
             "to_monthly": "monthly", "to_daily": "daily"}
 
 
+def agg_spec(e: ast.Expr) -> str | None:
+    """Normalize an aggregation argument to its spec string, or None if it is not one.
+
+    §7.7 writes aggregations as bare tokens (`mean`, `quantile(q)`); a quoted string is also
+    accepted. All three forms collapse to one string here so the engine has a single shape to
+    resolve - a bare name used to parse as a NameRef and be silently discarded.
+    """
+    if isinstance(e, ast.Literal) and isinstance(e.value, str):
+        return e.value
+    if isinstance(e, ast.NameRef):
+        return e.name
+    if isinstance(e, ast.Call) and all(isinstance(a, ast.Literal) for a in e.args):
+        return f"{e.name}({','.join(str(a.value) for a in e.args)})"
+    return None
+
+
 def _to_agg(args: list[ast.Expr]) -> str:
     """Aggregation for a to_<freq> call: an explicit second arg wins; else the kind
     default of a bare field argument; else last (a safe point-in-time snapshot)."""
-    if len(args) >= 2 and isinstance(args[1], ast.Literal) and isinstance(args[1].value, str):
-        return args[1].value
+    if len(args) >= 2 and (spec := agg_spec(args[1])) is not None:
+        return spec
     if isinstance(args[0], ast.FieldRef):
         return AGG_FOR_KIND.get(kind_of(args[0].column) or "", "last")
     return "last"
@@ -125,6 +141,10 @@ def compile_expr(e: ast.Expr, defined: set[str], stager: _Stager | None = None) 
             return _hoist(built)
         case ast.Call():
             args = [_call_arg(a, defined, stager) for a in e.args]
+            # resample's agg is a name, not a value: normalize it the same way to_<freq> does,
+            # so a bare `mean` is honoured instead of compiling to an Expr the engine can't key on
+            if e.name == "resample" and len(e.args) == 3 and (s := agg_spec(e.args[2])) is not None:
+                args[2] = s
             kwargs = {k: _call_arg(v, defined, stager) for k, v in e.kwargs}
             built = build(e.name, args, kwargs, e.by)
             if OPS[e.name].axis in _WINDOW_AXES:

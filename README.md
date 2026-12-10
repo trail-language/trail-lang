@@ -105,10 +105,8 @@ sources:                          # name → driver + provider-specific options 
     driver: gmd                   # country-keyed macro; bridges onto stocks via meta.country
 
 precedence:                       # which source serves each field, keyed by namespace
-  income:  [edgar, fmp]           # income.* → EDGAR first, FMP fills the gaps
-  balance: [edgar, fmp]
-  cash:    [edgar, fmp]
-  default: [fmp, gmd]             # every other namespace
+  meta:    [edgar, fmp]           # meta.* → EDGAR first, FMP fills the gaps (both declare it)
+  default: [edgar, fmp, gmd]      # every other namespace
 
 panel:
   periods: [2015, 2024]           # inclusive year bounds (fetch hint + filter)
@@ -116,10 +114,14 @@ panel:
   strict: false                   # true → a non-conforming source panel is a hard error
 ```
 
-- **Precedence is per-namespace** — a field's first dotted segment (`income`, `price`, `fmp`, `gmd`, …),
+- **Precedence is per-namespace** — a field's first dotted segment (`edgar`, `fmp`, `gmd`, `meta`, …),
   falling back to `default`. A chain with more than one source **coalesces per `(entity, period)` cell**
   (first non-null down the chain), so you can layer a precise primary over a broad fallback.
-- **Pin one source** inline with `income.revenue @ edgar` (skips coalescing).
+- **Coalescing needs two sources that declare the same column.** Each source owns its own namespace
+  (`edgar.revenue`, `fmp.revenue`), so a chain only fills gaps where the declarations overlap —
+  `meta.*` above, or any namespace two installed sources both contribute. `?` in the REPL shows which
+  of the installed fields your config actually serves.
+- **Pin one source** inline with `fmp.revenue @ fmp` (skips coalescing).
 - **Point-in-time is on by default** (`pit: auto`): each value is placed by when it became knowable
   (its filing date), so a backtest never sees a statement before it was filed. Use `pit: naive`
   (globally, or `options.pit: naive` per source) for pure period-end fundamental analysis.

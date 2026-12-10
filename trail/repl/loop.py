@@ -171,11 +171,12 @@ def run_repl(session: ReplSession) -> None:
     # The hint names fields THIS session can resolve: the installed vocabulary is a superset
     # of what any one config serves, so a fixed example misleads every config-backed session.
     example = session.example_fields()
+    ns = example[0].split(".", 1)[0] if example else "fields"
     if len(example) == 2:
         a, b = example
         print_formatted_text(HTML(f"  <gray>Try: {a} / {b}</gray>"))
         print_formatted_text(HTML(f"  <gray>Or:  ratio = {a} / {b}</gray>"))
-    print_formatted_text(HTML("  <gray>Help:  ?  ?fields  ?functions  ?sources  ?income</gray>"))
+    print_formatted_text(HTML(f"  <gray>Help:  ?  ?fields  ?functions  ?sources  ?{ns}</gray>"))
     print_formatted_text(HTML("  <gray>Quit:  Ctrl-D or Ctrl-C twice</gray>"))
     print()
 

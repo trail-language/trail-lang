@@ -68,8 +68,30 @@ def _load_and_validate(path: str, with_stdlib: bool = True) -> ast.Program:
 @main.command("validate")
 @click.argument("path", type=click.Path(exists=True))
 @click.option("--no-stdlib", is_flag=True, help="Do not load the bundled standard library.")
-def validate_cmd(path: str, no_stdlib: bool) -> None:
-    _load_and_validate(path, with_stdlib=not no_stdlib)
+@click.option("--config", "config_path", default=None, type=click.Path(exists=True),
+              help="Also check that this trail.yaml's sources can serve every field used "
+                   "(without fetching anything).")
+def validate_cmd(path: str, no_stdlib: bool, config_path: str | None) -> None:
+    """Check PATH for syntax, scope, type and phase errors.
+
+    Static validation knows the installed field vocabulary, which is a superset of what any
+    one config serves. Pass `--config` to also resolve every referenced field against that
+    config's sources, so an unservable field is caught here rather than after the fetch.
+    """
+    program = _load_and_validate(path, with_stdlib=not no_stdlib)
+    if config_path is not None:
+        from trail.deps import extract
+        from trail.sources import coverage_issues
+        try:
+            config = load_config(config_path)
+        except ConfigError as e:
+            click.echo(f"ERROR CONFIG {e}")
+            sys.exit(1)
+        issues = coverage_issues(config, set(extract(program).fields))
+        if issues:
+            for _, message in issues:
+                click.echo(f"ERROR {message}")
+            sys.exit(1)
     click.echo("OK")
 
 
@@ -242,9 +264,10 @@ def signal_cmd(path: str, signal_name: str, config_path: str | None, no_stdlib: 
 @click.option("--output", default="trail.yaml", show_default=True, help="Config file to write.")
 def init_cmd(driver: str, identity: str | None, tickers: str | None, years: str | None,
              force: bool, output: str) -> None:
-    """Scaffold trail.yaml for DRIVER. The driver package registers its prompt fields and
-    template under the `trail.init` entry-point group; flags override the prompts (only
-    values not provided by a flag are prompted)."""
+    """Scaffold trail.yaml for DRIVER. The driver package registers its fields and template
+    under the `trail.init` entry-point group. Only fields with no default are prompted for
+    (for `edgar`, just the SEC identity); every other field takes its default, which the
+    matching `--<field>` flag overrides. Edit the written file to change anything else."""
     spec = resolve_init_spec(driver)
     if spec is None:
         click.echo(f"Error: the {driver} driver is not installed.")
@@ -262,8 +285,11 @@ def init_cmd(driver: str, identity: str | None, tickers: str | None, years: str 
         click.echo(f"Error: {output} already exists (use --force to overwrite).")
         sys.exit(1)
     provided = {"identity": identity, "tickers": tickers, "years": years}
+    # A field with a default needs no answer to produce a working config, so it is not
+    # prompted for: `trail init <driver>` asks only for what it cannot supply itself.
     values = {f.name: (provided[f.name] if provided.get(f.name) is not None
-                       else click.prompt(f.prompt, default=f.default))
+                       else f.default if f.default is not None
+                       else click.prompt(f.prompt))
               for f in spec.fields}
     values = {name: normalize_list(str(value)) for name, value in values.items()}
     text = spec.template.format(**values)

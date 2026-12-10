@@ -16,6 +16,7 @@ from trail.ops import OPS
 from trail import ast
 from trail.config import DEFAULT_CONFIG, Config
 from trail.schema import active_schema
+from trail.sources import all_available_fields
 from trail.validate import KNOWN_FUNCTIONS
 
 
@@ -52,14 +53,39 @@ def namespaces() -> list[str]:
     return sorted({c.split(".", 1)[0] for c in active_schema()})
 
 
-def fields(namespace: str | None = None) -> CatalogResult:
+def served_fields(config: Config = DEFAULT_CONFIG) -> frozenset[str]:
+    """The fields `config`'s sources can actually serve.
+
+    `active_schema()` is the union of every *installed* package's vocabulary: with
+    trail-edgar installed it carries `edgar.*` whether or not the config uses edgar, and the
+    bundled fixture contributes `income.*`/`balance.*` whether or not the fixture panel is in
+    play. Discovery reports both - the vocabulary and the subset this config answers - so a
+    field that would otherwise die at the data layer ("unable to find column") shows up as
+    unserved first. Source construction failing (offline, missing credential) leaves the set
+    empty rather than aborting discovery.
+    """
+    try:
+        return frozenset(all_available_fields(config))
+    except Exception:  # noqa: BLE001 - discovery degrades, never raises
+        return frozenset()
+
+
+def fields(namespace: str | None = None, config: Config = DEFAULT_CONFIG,
+           served: frozenset[str] | None = None) -> CatalogResult:
+    """Schema fields (optionally one namespace), each flagged with whether `config` serves it."""
+    served = served_fields(config) if served is None else served
     items = [
         (c, spec.kind) for c, spec in active_schema().items()
         if namespace is None or c.split(".", 1)[0] == namespace
     ]
-    frame = pl.DataFrame({"field": [c for c, _ in items], "kind": [k for _, k in items]}).sort("field")
-    title = f"Fields in '{namespace}' ({frame.height})" if namespace else f"All fields ({frame.height})"
-    return CatalogResult(title, frame)
+    frame = pl.DataFrame({
+        "field": [c for c, _ in items],
+        "kind": [k for _, k in items],
+        "served": [c in served for c, _ in items],
+    }).sort("field")
+    where = f"Fields in '{namespace}'" if namespace else "All fields"
+    n = sum(c in served for c, _ in items)
+    return CatalogResult(f"{where} ({frame.height}, {n} served by this config)", frame)
 
 
 def functions() -> CatalogResult:
@@ -152,14 +178,15 @@ def describe(target: tuple[str, ...], config: Config = DEFAULT_CONFIG) -> Catalo
     if target == ("sources",):
         return sources(config)
     if target == ("fields",):
-        return fields()
+        return fields(config=config)
     # a specific field (dotted path in the schema)
     _schema = active_schema()
     if dotted in _schema:
-        return _kv(f"Field {dotted}", [("column", dotted), ("kind", _schema[dotted].kind)])
+        return _kv(f"Field {dotted}", [("column", dotted), ("kind", _schema[dotted].kind),
+                                       ("served", str(dotted in served_fields(config)).lower())])
     # a namespace
     if len(target) == 1 and target[0] in namespaces():
-        return fields(target[0])
+        return fields(target[0], config)
     # a primitive function
     if len(target) == 1 and target[0] in KNOWN_FUNCTIONS:
         lo, hi = KNOWN_FUNCTIONS[target[0]]
@@ -184,12 +211,20 @@ def describe(target: tuple[str, ...], config: Config = DEFAULT_CONFIG) -> Catalo
 
 
 def catalog(config: Config = DEFAULT_CONFIG) -> CatalogResult:
-    ns = namespaces()
+    schema, served = active_schema(), served_fields(config)
+    counts: dict[str, list[int]] = {}
+    for c in schema:
+        row = counts.setdefault(c.split(".", 1)[0], [0, 0])
+        row[0] += 1
+        row[1] += c in served
+    ns = sorted(counts)
     frame = pl.DataFrame({
         "namespace": ns,
-        "fields": [len(fields(n).frame) for n in ns],
+        "fields": [counts[n][0] for n in ns],
+        "served": [counts[n][1] for n in ns],
     })
-    title = (f"Trail catalog - {len(active_schema())} fields across {len(ns)} namespaces, "
+    title = (f"Trail catalog - {len(schema)} fields across {len(ns)} namespaces "
+             f"({len(served & frozenset(schema))} served by this config), "
              f"{len(KNOWN_FUNCTIONS)} primitive + {len(_stdlib_functions())} derived functions, "
              f"{len(config.sources)} source(s). Use ?<namespace>, ?functions, ?sources, ?<name> for detail.")
     return CatalogResult(title, frame)

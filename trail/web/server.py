@@ -152,9 +152,9 @@ class REPLHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", 0))
         return self.rfile.read(length).decode("utf-8")
 
-    def _do_GET(self) -> None:
+    def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler dispatches on this exact name
         parsed = urlparse(self.path)
-        path = parsed.path.rstrip("/")
+        path = parsed.path.rstrip("/") or "/"  # rstrip turns the index "/" into "", which routes nowhere
 
         if path == "/api/sessions":
             self._send_json(self.api.session_list())
@@ -176,14 +176,13 @@ class REPLHandler(BaseHTTPRequestHandler):
         else:
             self._send_json({"error": "not found"}, 404)
 
-    def _do_POST(self) -> None:
+    def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler dispatches on this exact name
         parsed = urlparse(self.path)
-        path = parsed.path.rstrip("/")
+        path = parsed.path.rstrip("/") or "/"  # rstrip turns the index "/" into "", which routes nowhere
 
         if path == "/api/sessions":
-            body = self._read_body()
-            if body == "" or body.strip() == "{}":
-                self._send_json(self.api.create_session())
+            self._read_body()  # drained so the connection stays usable; the body carries no options
+            self._send_json(self.api.create_session())
             return
 
         if path.startswith("/api/sessions/") and path.endswith("/execute"):

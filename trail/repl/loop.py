@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import html
+import re
 import sys
+from collections.abc import Iterable, Iterator
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
 
@@ -26,6 +28,57 @@ def show_error(message: str) -> None:
     print_formatted_text(HTML(f"  <red>Error: {html.escape(message)}</red>"))
 
 
+_STRING = re.compile(r'"[^"]*"')
+_QUIT = ("quit", "exit", "q")
+
+
+def _complete(text: str) -> bool:
+    """Whether `text` is a whole statement, i.e. every block it opened has closed.
+
+    String literals are blanked first so a brace inside one does not open a block.
+    """
+    bare = _STRING.sub("", text)
+    return bare.count("{") <= bare.count("}")
+
+
+def _statements(lines: Iterable[str]) -> Iterator[str]:
+    """Group input lines into complete statements.
+
+    One Enter is one line, but a `model`/`universe` body spans several, so a line that
+    leaves a block open continues until the block closes. An unterminated block at
+    end of input is still yielded, so the parser reports it instead of it vanishing.
+    """
+    pending: list[str] = []
+    for line in lines:
+        pending.append(line)
+        text = "\n".join(pending)
+        if _complete(text):
+            pending.clear()
+            if text.strip():
+                yield text
+    rest = "\n".join(pending)
+    if rest.strip():
+        yield rest
+
+
+def _run_piped(session: ReplSession) -> None:
+    """Execute statements read from a non-TTY stdin, with plain (unstyled) output.
+
+    prompt_toolkit requires a terminal, so `trail repl < script.trail` and `| trail repl`
+    would otherwise abort. Same statements, same results - no prompt, no history.
+    """
+    for text in _statements(line.rstrip("\n") for line in sys.stdin):
+        if text.strip() in _QUIT:
+            break
+        result = session.process_input(text)
+        if result.is_error:
+            print(f"  Error: {result.message}")
+        elif result.is_result and result.value is not None:
+            df = result.value
+            print(f"  ({len(df)} rows x {len(df.columns)} cols)")
+            print(truncate_table(df))
+
+
 def run_repl(session: ReplSession) -> None:
     """Run the interactive REPL loop.
 
@@ -37,6 +90,10 @@ def run_repl(session: ReplSession) -> None:
     - Formatted output with truncation
     - Meta-commands: ? (catalog), ?fields, ?functions, ?sources, ?<target>
     """
+    if not sys.stdin.isatty():
+        _run_piped(session)
+        return
+
     try:
         from prompt_toolkit import PromptSession
         from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
@@ -62,9 +119,11 @@ def run_repl(session: ReplSession) -> None:
     })
 
     # ── Prompt template ─────────────────────────────────────────────
+    pending: list[str] = []
+
     def prompt() -> str:
-        """Build the prompt string."""
-        return "trail> "
+        """Build the prompt string: a continuation marker while a block is still open."""
+        return "  ...> " if pending else "trail> "
 
     completer = TrailCompleter(session)
 
@@ -109,24 +168,40 @@ def run_repl(session: ReplSession) -> None:
     print_formatted_text(HTML(
         "  <gray>Expression language for financial indicators.</gray>"
     ))
-    print_formatted_text(HTML("  <gray>Try: income.revenue / balance.total_assets</gray>"))
-    print_formatted_text(HTML("  <gray>Or:  margin = income.operating_income / income.revenue</gray>"))
+    # The hint names fields THIS session can resolve: the installed vocabulary is a superset
+    # of what any one config serves, so a fixed example misleads every config-backed session.
+    example = session.example_fields()
+    if len(example) == 2:
+        a, b = example
+        print_formatted_text(HTML(f"  <gray>Try: {a} / {b}</gray>"))
+        print_formatted_text(HTML(f"  <gray>Or:  ratio = {a} / {b}</gray>"))
     print_formatted_text(HTML("  <gray>Help:  ?  ?fields  ?functions  ?sources  ?income</gray>"))
     print_formatted_text(HTML("  <gray>Quit:  Ctrl-D or Ctrl-C twice</gray>"))
     print()
 
     while True:
         try:
-            text = session_obj.prompt()
+            line = session_obj.prompt()
         except (KeyboardInterrupt, EOFError):
+            if pending:  # abandon the half-typed block, keep the session
+                pending.clear()
+                print()
+                continue
             print()  # newline before prompt
             break
+
+        # Group lines into statements: a `model`/`universe` body spans several lines.
+        pending.append(line)
+        text = "\n".join(pending)
+        if not _complete(text):
+            continue
+        pending.clear()
 
         if not text.strip():
             continue
 
         # Handle exit commands
-        if text.strip() in ("quit", "exit", "q"):
+        if text.strip() in _QUIT:
             print_formatted_text(HTML("  <gray>Bye.</gray>"))
             break
 

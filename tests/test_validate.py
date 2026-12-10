@@ -84,3 +84,22 @@ def test_nonannual_frequency_is_supported():
     # frequency drives cross-source alignment (phase 4); it is no longer a deferred warning
     assert "W-PERIOD-DEFERRED" not in codes("model m at monthly { a = income.revenue }")
     assert "W-PERIOD-DEFERRED" not in codes("signal s at quarterly = income.revenue")
+
+
+def test_deferred_declarations_are_reported_not_silently_accepted():
+    # strategy/backtest/learn parse into an OpaqueDecl whose body is discarded (post-1.0).
+    # validate must SAY so: the MCP guide tells agents to trust `validate` before handing a
+    # user an expression, so silence here ships a program that cannot run.
+    issues = validate(parse_program("strategy s { rebalance annual }"))
+    assert "W-PHASE-DEFERRED" in {i.code for i in issues}
+    assert all(i.severity == "warning" for i in issues if i.code == "W-PHASE-DEFERRED")
+
+
+def test_deferred_warning_names_the_declaration():
+    prog = parse_program("backtest b from 2020-01 to 2024-01 { pit_lag 45d }")
+    msg = next(i.message for i in validate(prog) if i.code == "W-PHASE-DEFERRED")
+    assert "backtest" in msg and "b" in msg
+
+
+def test_a_normal_model_gets_no_deferred_warning():
+    assert "W-PHASE-DEFERRED" not in codes("model m { export v = income.revenue }")

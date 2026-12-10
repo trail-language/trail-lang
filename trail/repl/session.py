@@ -31,7 +31,7 @@ from trail import ast, macro
 from trail.align import AlignmentWarning
 from trail.catalog import catalog as _catalog, describe as _describe
 from trail.compiler import compile_expr as _compile_expr, compile_model, compile_signal
-from trail.config import Config, DEFAULT_CONFIG
+from trail.config import Config, ConfigError, DEFAULT_CONFIG
 from trail.library import stdlib_source
 from trail.macro import TrailFunctionError, collect_functions
 from trail.parser import parse_program, parse_repl_line
@@ -98,7 +98,19 @@ class ReplSession:
 
     # ------------------------------------------------------------------ session
     def process_input(self, text: str) -> Result:
-        """Process a single line of REPL input.
+        """Process one REPL statement, reporting a bad config as an error rather than a crash.
+
+        Loading the panel can fail for reasons the config owns (an unknown ticker, a missing
+        credential). Those used to escape as a traceback and end the session; the REPL keeps
+        running and shows the diagnostic instead.
+        """
+        try:
+            return self._dispatch(text)
+        except ConfigError as e:
+            return Result.err(str(e))
+
+    def _dispatch(self, text: str) -> Result:
+        """Route a single line of REPL input.
 
         Dispatch order:
         1. Assignment  (``name = expr``)         – compile + run.
@@ -197,6 +209,44 @@ class ReplSession:
             out[name] = u if u.where is None else replace(u, where=self._expand(u.where))
         return out
 
+    def available_fields(self) -> frozenset[str]:
+        """The fields this session can actually resolve: what the configured sources serve,
+        or the bundled fixture's columns when the session has no config.
+
+        Distinct from `active_schema()`, which is the union of every *installed* package's
+        vocabulary and so names fields no configured source can answer.
+        """
+        if self.config is None:
+            from trail.fixtures import fixture_fields
+            return fixture_fields()
+        return frozenset(all_available_fields(self.config))
+
+    def example_fields(self) -> tuple[str, ...]:
+        """Up to two of this session's own fields, for the REPL banner's `Try:` hint.
+
+        The hint must name columns the session can resolve: a hard-coded `income.revenue`
+        advertised the bundled fixture's vocabulary to every config-backed session, where it
+        is not a column at all.
+        """
+        avail = sorted(f for f in self.available_fields() if not f.startswith("meta."))
+        picks = [m for leaf in ("revenue", "total_assets")
+                 if (m := next((f for f in avail if f.endswith("." + leaf)), None))]
+        return tuple(picks) if len(picks) == 2 else tuple(avail[:2])
+
+    def _coverage_error(self, node) -> str | None:
+        """The first field in `node` that no configured source serves, as a diagnostic message.
+
+        Static validation only knows the installed vocabulary; this is its config-aware half.
+        Without it, a field the schema knows but this config cannot serve sailed past validate
+        and surfaced from polars as `unable to find column "..."`.
+        """
+        if self.config is None:
+            return None
+        from trail.deps import extract
+        from trail.sources import coverage_issues
+        issues = coverage_issues(self.config, set(extract(node).fields))
+        return issues[0][1] if issues else None
+
     def _first_error(self, expr: ast.Expr) -> str | None:
         """Run the shared validator (the `trail validate` pass) over an already-expanded
         expression with the session's names in scope; return the first error message
@@ -212,7 +262,7 @@ class ReplSession:
             statements=dummies + (ast.Assignment("__repl__", expr),),
         )
         errs = [i for i in validate(ast.Program((model,))) if i.severity == "error"]
-        return f"{errs[0].code} {errs[0].message}" if errs else None
+        return f"{errs[0].code} {errs[0].message}" if errs else self._coverage_error(expr)
 
     def _run_declaration(self, parsed: object) -> Result | None:
         """Try to run a parsed declaration.
@@ -271,6 +321,9 @@ class ReplSession:
                 if i.severity == "error"]
         if errs:
             return Result.err(f"{errs[0].code} {errs[0].message}")
+        cov = self._coverage_error(ast.Program(tuple(unis.values()) + (decl,)))
+        if cov is not None:
+            return Result.err(cov)
 
         if decl.track:
             # View persistence needs a trail.yaml path (the store lives beside it) - the

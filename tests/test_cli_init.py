@@ -83,18 +83,18 @@ def test_init_non_interactive_flags(monkeypatch, tmp_path):
                                               tickers="AAA, BBB", years="2020, 2024")
 
 
-def test_init_defaults_on_empty_prompts(monkeypatch, tmp_path):
+def test_init_prompts_only_for_required_fields(monkeypatch, tmp_path):
     _monkey_spec(monkeypatch)
     out = tmp_path / "trail.yaml"
-    # Enter accepts the default on the tickers/years prompts; identity is typed
+    # Only the identity is asked for: tickers/years have defaults, so they are not prompted.
     res = CliRunner().invoke(
         main,
         ["init", "demo", "--output", str(out)],
-        input="Jane J j@x.com\n\n\n",
+        input="Jane J j@x.com\n",
     )
     assert res.exit_code == 0, res.output
-    assert "Tickers? [AAA,BBB]:" in res.output
-    assert "Years (start,end)? [2020,2024]:" in res.output
+    assert "Tickers?" not in res.output
+    assert "Years (start,end)?" not in res.output
     assert out.read_text() == TEMPLATE.format(identity="Jane J j@x.com",
                                               tickers="AAA, BBB", years="2020, 2024")
 

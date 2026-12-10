@@ -79,7 +79,7 @@ def test_meta_commands_are_rejected_in_a_model_file():
 
 
 def test_evaluate_meta_routes_to_core():
-    assert evaluate_meta(parse_repl_line("?")).frame.columns == ["namespace", "fields"]
+    assert evaluate_meta(parse_repl_line("?")).frame.columns == ["namespace", "fields", "served"]
     assert evaluate_meta(parse_repl_line("?income")).title.startswith("Fields in 'income'")
 
 

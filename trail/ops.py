@@ -62,6 +62,40 @@ _AGG = {
     "change": lambda e: e.last() - e.first(),
 }
 
+# parameterised aggregations: name -> (arity, builder). `quantile(q)` is the only one (§7.7).
+# Linear interpolation, so `quantile(0.5)` agrees with `median` above; polars' default is
+# "nearest", which would make the two disagree on an even-length bucket.
+_AGG_PARAM = {"quantile": (1, lambda e, q: e.quantile(float(q), interpolation="linear"))}
+
+#: every legal aggregation name, for validation (see trail.validate).
+AGG_NAMES = frozenset(_AGG) | frozenset(_AGG_PARAM)
+
+
+class AggError(ValueError):
+    """An aggregation spec that names no known reduction."""
+
+
+def resolve_agg(spec: str):
+    """A bucket reduction from its spec string: ``"mean"`` or ``"quantile(0.5)"``.
+
+    The spec reaches here as a plain string because `_call_arg` passes literals through raw;
+    the compiler normalizes every documented argument form (bare name, call, quoted string)
+    into one of these two shapes.
+    """
+    name, _, rest = str(spec).partition("(")
+    if not rest:
+        if name not in _AGG:
+            raise AggError(f"E-AGG-UNKNOWN unknown aggregation '{spec}'")
+        return _AGG[name]
+    arity, builder = _AGG_PARAM.get(name, (None, None))
+    if builder is None:
+        raise AggError(f"E-AGG-UNKNOWN unknown aggregation '{spec}'")
+    args = [a for a in rest.rstrip(")").split(",") if a]
+    if len(args) != arity:
+        raise AggError(f"E-AGG-ARITY aggregation '{name}' takes {arity} argument(s), "
+                       f"got {len(args)}")
+    return lambda e: builder(e, *args)
+
 class OpSpec(NamedTuple):
     lo: int
     hi: int
@@ -166,7 +200,8 @@ def build(name: str, args: list, kwargs: dict, by: tuple[str, ...] | None) -> pl
             n = int(a[1])
             return getattr(a[0], base)(window_size=n, min_samples=n).over(ENTITY)
         case "resample":  # downsample to `freq`, reduce each bucket by `agg`, broadcast back to the grid
-            return _AGG[a[2]](a[0]).over([pl.col(ENTITY), pl.col(TIME).dt.truncate(FREQ_DUR[a[1]])])
+            return resolve_agg(a[2])(a[0]).over(
+                [pl.col(ENTITY), pl.col(TIME).dt.truncate(FREQ_DUR[a[1]])])
         case "asof":  # force last-known alignment: carry each value forward over gaps, per entity
             return a[0].forward_fill().over(ENTITY)
         case "roll_quantile":

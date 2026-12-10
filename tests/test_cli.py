@@ -87,3 +87,29 @@ def test_typed_marker_is_present():
 
     import trail
     assert (Path(trail.__file__).parent / "py.typed").exists()
+
+
+DEFERRED = (
+    "strategy s { rebalance annual }\n"
+    "backtest b from 2020-01 to 2024-01 { pit_lag 45d }\n"
+    "learn weights for m { method ols }\n"
+)
+
+
+def test_run_reports_deferred_phase_for_every_deferred_kind(tmp_path):
+    # reference.md:1232 mandates E-PHASE-DEFERRED; the CLI only recognised `strategy`, so a
+    # backtest or learn name fell through to the misleading "no model named X".
+    f = tmp_path / "deferred.trail"
+    f.write_text(DEFERRED)
+    for name, kind in (("s", "strategy"), ("b", "backtest"), ("m", "learn")):
+        res = CliRunner().invoke(main, ["run", str(f), "--model", name])
+        assert res.exit_code == 1
+        assert "E-PHASE-DEFERRED" in res.output, f"{kind} '{name}' -> {res.output!r}"
+        assert kind in res.output
+
+
+def test_run_still_reports_a_genuinely_missing_model(tmp_path):
+    f = tmp_path / "deferred.trail"
+    f.write_text(DEFERRED)
+    res = CliRunner().invoke(main, ["run", str(f), "--model", "nope"])
+    assert res.exit_code == 1 and "no model named 'nope'" in res.output

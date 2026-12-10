@@ -73,3 +73,10 @@ def test_known_bare_aggregations_validate_clean():
     for agg in ("mean", "max", "quantile(0.5)"):
         assert "E-AGG-UNKNOWN" not in _codes(
             f"model m at annual {{ export v = to_annual(income.revenue, {agg}) }}")
+
+
+def test_normal_pdf_is_shipped_and_computes():
+    # function-catalog.md listed normal_pdf as tier D but no stdlib def existed, so it passed
+    # macro expansion and died at run time with a raw KeyError("no builder for function ...")
+    out = _run("normal_pdf(0.0) + 0 * income.revenue")
+    assert out == pytest.approx(1 / (2 * 3.141592653589793) ** 0.5)  # 1/sqrt(2*pi)

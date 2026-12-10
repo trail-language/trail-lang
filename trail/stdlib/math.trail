@@ -26,6 +26,7 @@ def pow(x, y) = x ^ y                  # named power, composing the ^ operator
 
 # --- standard-normal distribution (erf/norm_ppf are primitives; normal_cdf composes erf) ---
 def normal_cdf(x) = 0.5 * (1 + erf(x / sqrt(2)))
+def normal_pdf(x) = exp(-x*x/2)/sqrt(2*pi())
 
 # --- hyperbolic (derivable from exp; note: overflow for very large |x|) ---
 def sinh(x)  = (exp(x) - exp(-x)) / 2
